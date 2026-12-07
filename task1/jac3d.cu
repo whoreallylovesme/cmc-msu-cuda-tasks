@@ -1,8 +1,6 @@
-#include <cuda_runtime.h>
-
 #include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
+
+#include "../common/cuda_utils.cuh"
 
 #define MAXEPS 0.5f
 #define ITMAX 100
@@ -12,8 +10,6 @@
 #define BLOCK_X 8
 #define BLOCK_Y 8
 #define BLOCK_Z 4
-#define BLOCK_THREADS (BLOCK_X * BLOCK_Y * BLOCK_Z)
-#define Max(a, b) ((a) > (b) ? (a) : (b))
 #define INDEX(i, j, k, n) (((size_t)(i) * (n) + (j)) * (n) + (k))
 #define ELEMENT_COUNT(n) ((size_t)(n) * (n) * (n))
 #define ARRAY_BYTES(n) (ELEMENT_COUNT(n) * sizeof(double))
@@ -21,17 +17,6 @@
 #define GRID_Y(n) (((n) + BLOCK_Y - 1) / BLOCK_Y)
 #define GRID_Z(n) (((n) + BLOCK_Z - 1) / BLOCK_Z)
 #define BLOCK_COUNT(n) ((unsigned int)GRID_X(n) * GRID_Y(n) * GRID_Z(n))
-
-#define SAFE_CALL(call)                                                       \
-    do {                                                                      \
-        const cudaError_t safe_call_status = (call);                           \
-        if (safe_call_status != cudaSuccess) {                                 \
-            fprintf(stderr, "ERROR [%s] in line %d, %s: %s\n",                \
-                    __FILE__, __LINE__, #call,                                \
-                    cudaGetErrorString(safe_call_status));                     \
-            exit(EXIT_FAILURE);                                                \
-        }                                                                     \
-    } while (0)
 
 __global__ void kernel1(double *A, double *B, int n) {
     int i = blockIdx.z * blockDim.z + threadIdx.z;
@@ -51,23 +36,6 @@ __global__ void kernel1(double *A, double *B, int n) {
     }
 }
 
-__device__ void reduceBlockMax(double value, unsigned int tid, double *result) {
-    __shared__ double values[BLOCK_THREADS];
-    values[tid] = value;
-    __syncthreads();
-
-    for (unsigned int stride = BLOCK_THREADS / 2; stride > 0; stride >>= 1) {
-        if (tid < stride) {
-            values[tid] = Max(values[tid], values[tid + stride]);
-        }
-        __syncthreads();
-    }
-
-    if (tid == 0) {
-        *result = values[0];
-    }
-}
-
 __global__ void kernel2(double *A, const double *B,
                         double *blockMaxima, int n) {
     int i = blockIdx.z * blockDim.z + threadIdx.z;
@@ -84,15 +52,6 @@ __global__ void kernel2(double *A, const double *B,
     unsigned int tid = (threadIdx.z * blockDim.y + threadIdx.y) * blockDim.x + threadIdx.x;
     unsigned int block = (blockIdx.z * gridDim.y + blockIdx.y) * gridDim.x + blockIdx.x;
     reduceBlockMax(change, tid, &blockMaxima[block]);
-}
-
-__global__ void reduceEps(const double *blockMaxima, unsigned int blockCount,
-                          double *eps) {
-    double maximum = 0.0;
-    for (unsigned int index = threadIdx.x; index < blockCount; index += blockDim.x) {
-        maximum = Max(maximum, blockMaxima[index]);
-    }
-    reduceBlockMax(maximum, threadIdx.x, eps);
 }
 
 __global__ void kernel3(const double *A, double *B, int n) {
