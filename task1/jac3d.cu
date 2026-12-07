@@ -1,7 +1,5 @@
 #include <math.h>
 
-#include "../common/cuda_utils.cuh"
-
 #define MAXEPS 0.5f
 #define ITMAX 100
 #ifndef L
@@ -10,6 +8,10 @@
 #define BLOCK_X 8
 #define BLOCK_Y 8
 #define BLOCK_Z 4
+#define BLOCK_THREADS (BLOCK_X * BLOCK_Y * BLOCK_Z)
+
+#include "../common/cuda_utils.cuh"
+
 #define INDEX(i, j, k, n) (((size_t)(i) * (n) + (j)) * (n) + (k))
 #define ELEMENT_COUNT(n) ((size_t)(n) * (n) * (n))
 #define ARRAY_BYTES(n) (ELEMENT_COUNT(n) * sizeof(double))
@@ -51,7 +53,7 @@ __global__ void kernel2(double *A, const double *B,
 
     unsigned int tid = (threadIdx.z * blockDim.y + threadIdx.y) * blockDim.x + threadIdx.x;
     unsigned int block = (blockIdx.z * gridDim.y + blockIdx.y) * gridDim.x + blockIdx.x;
-    reduceBlockMax(change, tid, &blockMaxima[block]);
+    reduceBlockMax(change, tid, BLOCK_THREADS, &blockMaxima[block]);
 }
 
 __global__ void kernel3(const double *A, double *B, int n) {
@@ -107,11 +109,11 @@ int main() {
 
     int completed = 0;
     for (int it = 1; it <= ITMAX; ++it) {
-        kernel2<<<grid, block>>>(A, B, blockMaxima, n);
+        kernel2<<<grid, block, BLOCK_THREADS * sizeof(double)>>>(A, B, blockMaxima, n);
         SAFE_CALL(cudaGetLastError());
         kernel3<<<grid, block>>>(A, B, n);
         SAFE_CALL(cudaGetLastError());
-        reduceEps<<<1, BLOCK_THREADS>>>(blockMaxima, blockCount, deviceEps);
+        reduceEps<<<1, BLOCK_THREADS, BLOCK_THREADS * sizeof(double)>>>(blockMaxima, blockCount, deviceEps);
         SAFE_CALL(cudaGetLastError());
 
         double eps;

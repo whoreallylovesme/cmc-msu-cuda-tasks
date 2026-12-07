@@ -6,7 +6,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define BLOCK_THREADS 256
 #define Max(a, b) ((a) > (b) ? (a) : (b))
 
 #define SAFE_CALL(call)                                                       \
@@ -20,12 +19,13 @@
         }                                                                     \
     } while (0)
 
-__device__ void reduceBlockMax(double value, unsigned int tid, double *result) {
-    __shared__ double values[BLOCK_THREADS];
+__device__ void reduceBlockMax(double value, unsigned int tid,
+                               unsigned int blockSize, double *result) {
+    extern __shared__ double values[];
     values[tid] = value;
     __syncthreads();
 
-    for (unsigned int stride = BLOCK_THREADS / 2; stride > 0; stride >>= 1) {
+    for (unsigned int stride = blockSize / 2; stride > 0; stride >>= 1) {
         if (tid < stride) {
             values[tid] = Max(values[tid], values[tid + stride]);
         }
@@ -43,7 +43,7 @@ __global__ void reduceEps(const double *blockMaxima, unsigned int blockCount,
     for (unsigned int index = threadIdx.x; index < blockCount; index += blockDim.x) {
         maximum = Max(maximum, blockMaxima[index]);
     }
-    reduceBlockMax(maximum, threadIdx.x, eps);
+    reduceBlockMax(maximum, threadIdx.x, blockDim.x, eps);
 }
 
 #endif
