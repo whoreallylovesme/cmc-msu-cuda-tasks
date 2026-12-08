@@ -86,10 +86,10 @@ int main() {
     printf("ITERS=%d\n", completed);
     printf("TIME=%.6fs\n", elapsed);
 
-    #ifdef DUMP_ARRAYS
+#ifdef DUMP_ARRAYS
     dumpArray("a.bin", A, ELEMENT_COUNT);
     dumpArray("b.bin", B, ELEMENT_COUNT);
-    #endif
+#endif
 
     free(B);
     free(A);

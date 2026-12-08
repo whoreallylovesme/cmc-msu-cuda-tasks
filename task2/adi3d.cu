@@ -21,6 +21,7 @@
 #define ELEMENT_COUNT ((size_t)nx * ny * nz)
 #define ARRAY_BYTES (ELEMENT_COUNT * sizeof(double))
 #define REDUCTION_THREADS 256
+#define SCAN_CHUNK 1024
 
 __global__ void initialize(double *A) {
     int i = blockIdx.z * blockDim.z + threadIdx.z;
@@ -41,17 +42,20 @@ __global__ void initialize(double *A) {
     }
 }
 
-__global__ void scanX(double *A) {
+__global__ void scanX(double *A, int start) {
     int k = blockIdx.x % (nz - 2) + 1;
     int j = blockIdx.x / (nz - 2) + 1;
     unsigned int tid = threadIdx.x;
-    int length = nx - 2;
+    int length = nx - 2 - start;
+    if (length > SCAN_CHUNK) {
+        length = SCAN_CHUNK;
+    }
 
     extern __shared__ double data[];
     double *coefficient = data;
     double *constant = data + blockDim.x;
-    double boundary = A[INDEX(0, j, k)];
-    double next = tid < length ? A[INDEX(tid + 2, j, k)] : 0.0;
+    double boundary = A[INDEX(start, j, k)];
+    double next = tid < length ? A[INDEX(start + tid + 2, j, k)] : 0.0;
     coefficient[tid] = tid < length ? 0.5 : 1.0;
     constant[tid] = tid < length ? next / 2 : 0.0;
 
@@ -69,21 +73,24 @@ __global__ void scanX(double *A) {
     }
 
     if (tid < length) {
-        A[INDEX(tid + 1, j, k)] = coefficient[tid] * boundary + constant[tid];
+        A[INDEX(start + tid + 1, j, k)] = coefficient[tid] * boundary + constant[tid];
     }
 }
 
-__global__ void scanY(double *A) {
+__global__ void scanY(double *A, int start) {
     int k = blockIdx.x % (nz - 2) + 1;
     int i = blockIdx.x / (nz - 2) + 1;
     unsigned int tid = threadIdx.x;
-    int length = ny - 2;
+    int length = ny - 2 - start;
+    if (length > SCAN_CHUNK) {
+        length = SCAN_CHUNK;
+    }
 
     extern __shared__ double data[];
     double *coefficient = data;
     double *constant = data + blockDim.x;
-    double boundary = A[INDEX(i, 0, k)];
-    double next = tid < length ? A[INDEX(i, tid + 2, k)] : 0.0;
+    double boundary = A[INDEX(i, start, k)];
+    double next = tid < length ? A[INDEX(i, start + tid + 2, k)] : 0.0;
     coefficient[tid] = tid < length ? 0.5 : 1.0;
     constant[tid] = tid < length ? next / 2 : 0.0;
 
@@ -101,22 +108,25 @@ __global__ void scanY(double *A) {
     }
 
     if (tid < length) {
-        A[INDEX(i, tid + 1, k)] = coefficient[tid] * boundary + constant[tid];
+        A[INDEX(i, start + tid + 1, k)] = coefficient[tid] * boundary + constant[tid];
     }
 }
 
-__global__ void scanZ(double *A, double *blockMaxima) {
+__global__ void scanZ(double *A, int start, double *blockMaxima) {
     int j = blockIdx.x % (ny - 2) + 1;
     int i = blockIdx.x / (ny - 2) + 1;
     unsigned int tid = threadIdx.x;
-    int length = nz - 2;
+    int length = nz - 2 - start;
+    if (length > SCAN_CHUNK) {
+        length = SCAN_CHUNK;
+    }
 
     extern __shared__ double data[];
     double *coefficient = data;
     double *constant = data + blockDim.x;
-    double boundary = A[INDEX(i, j, 0)];
-    double next = tid < length ? A[INDEX(i, j, tid + 2)] : 0.0;
-    double oldValue = tid < length ? A[INDEX(i, j, tid + 1)] : 0.0;
+    double boundary = A[INDEX(i, j, start)];
+    double next = tid < length ? A[INDEX(i, j, start + tid + 2)] : 0.0;
+    double oldValue = tid < length ? A[INDEX(i, j, start + tid + 1)] : 0.0;
     coefficient[tid] = tid < length ? 0.5 : 1.0;
     constant[tid] = tid < length ? next / 2 : 0.0;
 
@@ -137,10 +147,18 @@ __global__ void scanZ(double *A, double *blockMaxima) {
     if (tid < length) {
         double value = coefficient[tid] * boundary + constant[tid];
         change = fabs(oldValue - value);
-        A[INDEX(i, j, tid + 1)] = value;
+        A[INDEX(i, j, start + tid + 1)] = value;
     }
     __syncthreads();
     reduceBlockMax(change, tid, blockDim.x, &blockMaxima[blockIdx.x]);
+}
+
+int threadCount(int length) {
+    int threads = 32;
+    while (threads < length) {
+        threads <<= 1;
+    }
+    return threads;
 }
 
 int main() {
@@ -152,17 +170,6 @@ int main() {
            (size_t)properties.totalGlobalMem,
            properties.totalGlobalMem / (1024.0 * 1024.0));
     printf("SIZE=%dx%dx%d\n", nx, ny, nz);
-
-    int scanThreads = 32;
-    int maxLength = MAX(nx - 2, MAX(ny - 2, nz - 2));
-    while (scanThreads < maxLength) {
-        scanThreads <<= 1;
-    }
-    if (scanThreads > 1024) {
-        fprintf(stderr, "The shared-memory scan supports dimensions up to 1026\n");
-        return EXIT_FAILURE;
-    }
-    size_t scanSharedBytes = 2 * scanThreads * sizeof(double);
 
     double *A;
     double *blockMaxima;
@@ -190,12 +197,30 @@ int main() {
 
     int completed = 0;
     for (int it = 1; it <= ITMAX; ++it) {
-        scanX<<<xLines, scanThreads, scanSharedBytes>>>(A);
-        SAFE_CALL(cudaGetLastError());
-        scanY<<<yLines, scanThreads, scanSharedBytes>>>(A);
-        SAFE_CALL(cudaGetLastError());
-        scanZ<<<zLines, scanThreads, scanSharedBytes>>>(A, blockMaxima);
-        SAFE_CALL(cudaGetLastError());
+        for (int start = 0; start < nx - 2; start += SCAN_CHUNK) {
+            int length = nx - 2 - start;
+            if (length > SCAN_CHUNK) length = SCAN_CHUNK;
+            int threads = threadCount(length);
+            size_t sharedBytes = 2 * threads * sizeof(double);
+            scanX<<<xLines, threads, sharedBytes>>>(A, start);
+            SAFE_CALL(cudaGetLastError());
+        }
+        for (int start = 0; start < ny - 2; start += SCAN_CHUNK) {
+            int length = ny - 2 - start;
+            if (length > SCAN_CHUNK) length = SCAN_CHUNK;
+            int threads = threadCount(length);
+            size_t sharedBytes = 2 * threads * sizeof(double);
+            scanY<<<yLines, threads, sharedBytes>>>(A, start);
+            SAFE_CALL(cudaGetLastError());
+        }
+        for (int start = 0; start < nz - 2; start += SCAN_CHUNK) {
+            int length = nz - 2 - start;
+            if (length > SCAN_CHUNK) length = SCAN_CHUNK;
+            int threads = threadCount(length);
+            size_t sharedBytes = 2 * threads * sizeof(double);
+            scanZ<<<zLines, threads, sharedBytes>>>(A, start, blockMaxima);
+            SAFE_CALL(cudaGetLastError());
+        }
         reduceEps<<<1, REDUCTION_THREADS,
                     REDUCTION_THREADS * sizeof(double)>>>(blockMaxima, zLines, deviceEps);
         SAFE_CALL(cudaGetLastError());
@@ -216,7 +241,7 @@ int main() {
     SAFE_CALL(cudaEventDestroy(start));
     SAFE_CALL(cudaEventDestroy(stop));
 
-    #ifdef DUMP_ARRAYS
+#ifdef DUMP_ARRAYS
     double *hostA = (double *)malloc(ARRAY_BYTES);
     if (hostA == NULL) {
         fprintf(stderr, "Host memory allocation failed\n");
@@ -225,7 +250,7 @@ int main() {
     SAFE_CALL(cudaMemcpy(hostA, A, ARRAY_BYTES, cudaMemcpyDeviceToHost));
     dumpArray("a.bin", hostA, ELEMENT_COUNT);
     free(hostA);
-    #endif
+#endif
 
     SAFE_CALL(cudaFree(deviceEps));
     SAFE_CALL(cudaFree(blockMaxima));

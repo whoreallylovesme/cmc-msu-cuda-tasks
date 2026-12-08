@@ -136,7 +136,7 @@ int main() {
     SAFE_CALL(cudaEventDestroy(start));
     SAFE_CALL(cudaEventDestroy(stop));
 
-    #ifdef DUMP_ARRAYS
+#ifdef DUMP_ARRAYS
     double *hostA = (double *)malloc(ARRAY_BYTES(n));
     double *hostB = (double *)malloc(ARRAY_BYTES(n));
     if (hostA == NULL || hostB == NULL) {
@@ -149,7 +149,7 @@ int main() {
     dumpArray("b.bin", hostB, ELEMENT_COUNT(n));
     free(hostB);
     free(hostA);
-    #endif
+#endif
 
     SAFE_CALL(cudaFree(deviceEps));
     SAFE_CALL(cudaFree(blockMaxima));

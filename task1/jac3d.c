@@ -9,7 +9,9 @@
 
 #define Max(a, b) ((a) > (b) ? (a) : (b))
 
+#ifndef L
 #define L 384
+#endif
 #define ITMAX 100
 
 int i, j, k, it;
@@ -57,10 +59,10 @@ int main(int an, char **as)
             break;
     }
 
-    #ifdef DUMP_ARRAYS
+#ifdef DUMP_ARRAYS
     dumpArray("a.bin", &A[0][0][0], (size_t)L * L * L);
     dumpArray("b.bin", &B[0][0][0], (size_t)L * L * L);
-    #endif
+#endif
 
     printf(" Jacobi3D Benchmark Completed.\n");
     printf(" Size            = %4d x %4d x %4d\n", L, L, L);

@@ -106,9 +106,9 @@ int main() {
     printf("ITERS=%d\n", completed);
     printf("TIME=%.6fs\n", elapsed);
 
-    #ifdef DUMP_ARRAYS
+#ifdef DUMP_ARRAYS
     dumpArray("a.bin", A, ELEMENT_COUNT);
-    #endif
+#endif
 
     free(A);
     return EXIT_SUCCESS;
