@@ -4,17 +4,11 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define Max(a, b) ((a) > (b) ? (a) : (b))
 
-#ifndef nx
 #define nx 384
-#endif
-#ifndef ny
 #define ny 384
-#endif
-#ifndef nz
 #define nz 384
-#endif
 
 void init(double (*a)[ny][nz]);
 
@@ -48,7 +42,7 @@ int main(int argc, char *argv[])
                 {
                     double tmp1 = (a[i][j][k-1] + a[i][j][k+1]) / 2;
                     double tmp2 = fabs(a[i][j][k] - tmp1);
-                    eps = MAX(eps, tmp2);
+                    eps = Max(eps, tmp2);
                     a[i][j][k] = tmp1;
                 }
 

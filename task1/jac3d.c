@@ -3,11 +3,9 @@
 #include <math.h>
 #include <stdio.h>
 
-#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define Max(a, b) ((a) > (b) ? (a) : (b))
 
-#ifndef L
 #define L 384
-#endif
 #define ITMAX 100
 
 int i, j, k, it;
@@ -41,7 +39,7 @@ int main(int an, char **as)
                 for (k = 1; k < L - 1; k++)
                 {
                     double tmp = fabs(B[i][j][k] - A[i][j][k]);
-                    eps = MAX(tmp, eps);
+                    eps = Max(tmp, eps);
                     A[i][j][k] = B[i][j][k];
                 }
 
