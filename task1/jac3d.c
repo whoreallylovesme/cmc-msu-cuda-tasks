@@ -3,6 +3,10 @@
 #include <math.h>
 #include <stdio.h>
 
+#ifdef DUMP_ARRAYS
+#include "../common/dump_arrays.h"
+#endif
+
 #define Max(a, b) ((a) > (b) ? (a) : (b))
 
 #define L 384
@@ -52,6 +56,11 @@ int main(int an, char **as)
         if (eps < MAXEPS)
             break;
     }
+
+    #ifdef DUMP_ARRAYS
+    dumpArray("a.bin", &A[0][0][0], (size_t)L * L * L);
+    dumpArray("b.bin", &B[0][0][0], (size_t)L * L * L);
+    #endif
 
     printf(" Jacobi3D Benchmark Completed.\n");
     printf(" Size            = %4d x %4d x %4d\n", L, L, L);

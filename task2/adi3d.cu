@@ -2,6 +2,10 @@
 
 #include "../common/cuda_utils.cuh"
 
+#ifdef DUMP_ARRAYS
+#include "../common/dump_arrays.h"
+#endif
+
 #define MAXEPS 0.01
 #define ITMAX 100
 #ifndef nx
@@ -211,6 +215,17 @@ int main() {
     SAFE_CALL(cudaEventElapsedTime(&milliseconds, start, stop));
     SAFE_CALL(cudaEventDestroy(start));
     SAFE_CALL(cudaEventDestroy(stop));
+
+    #ifdef DUMP_ARRAYS
+    double *hostA = (double *)malloc(ARRAY_BYTES);
+    if (hostA == NULL) {
+        fprintf(stderr, "Host memory allocation failed\n");
+        return EXIT_FAILURE;
+    }
+    SAFE_CALL(cudaMemcpy(hostA, A, ARRAY_BYTES, cudaMemcpyDeviceToHost));
+    dumpArray("a.bin", hostA, ELEMENT_COUNT);
+    free(hostA);
+    #endif
 
     SAFE_CALL(cudaFree(deviceEps));
     SAFE_CALL(cudaFree(blockMaxima));

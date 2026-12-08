@@ -4,6 +4,10 @@
 #include <stdlib.h>
 #include <stdio.h>
 
+#ifdef DUMP_ARRAYS
+#include "../common/dump_arrays.h"
+#endif
+
 #define Max(a, b) ((a) > (b) ? (a) : (b))
 
 #define nx 384
@@ -50,6 +54,10 @@ int main(int argc, char *argv[])
         if (eps < maxeps)
             break;
     }
+
+    #ifdef DUMP_ARRAYS
+    dumpArray("a.bin", &a[0][0][0], (size_t)nx * ny * nz);
+    #endif
 
     free(a);
 

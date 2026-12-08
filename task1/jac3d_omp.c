@@ -3,6 +3,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef DUMP_ARRAYS
+#include "../common/dump_arrays.h"
+#endif
+
 #define MAXEPS 0.5f
 #define ITMAX 100
 #ifndef L
@@ -81,6 +85,11 @@ int main() {
     printf("SIZE=%d^3=%zu\n", L, ELEMENT_COUNT);
     printf("ITERS=%d\n", completed);
     printf("TIME=%.6fs\n", elapsed);
+
+    #ifdef DUMP_ARRAYS
+    dumpArray("a.bin", A, ELEMENT_COUNT);
+    dumpArray("b.bin", B, ELEMENT_COUNT);
+    #endif
 
     free(B);
     free(A);

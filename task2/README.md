@@ -7,6 +7,7 @@ make
 ./adi3d-gpu
 ./adi3d-cpu
 OMP_NUM_THREADS=8 ./adi3d-omp
+make compare
 ```
 
 По умолчанию используется `N=384`. Размер задачи задаётся во время сборки:

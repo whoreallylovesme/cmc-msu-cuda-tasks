@@ -7,6 +7,7 @@ make
 ./jac3d
 ./jac3d-cpu
 OMP_NUM_THREADS=8 ./jac3d-omp
+make compare
 ```
 
 По умолчанию используется `L=384`. Размер задачи задаётся во время сборки:

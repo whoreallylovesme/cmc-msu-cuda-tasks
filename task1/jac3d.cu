@@ -12,6 +12,10 @@
 
 #include "../common/cuda_utils.cuh"
 
+#ifdef DUMP_ARRAYS
+#include "../common/dump_arrays.h"
+#endif
+
 #define INDEX(i, j, k, n) (((size_t)(i) * (n) + (j)) * (n) + (k))
 #define ELEMENT_COUNT(n) ((size_t)(n) * (n) * (n))
 #define ARRAY_BYTES(n) (ELEMENT_COUNT(n) * sizeof(double))
@@ -131,6 +135,21 @@ int main() {
     SAFE_CALL(cudaEventElapsedTime(&milliseconds, start, stop));
     SAFE_CALL(cudaEventDestroy(start));
     SAFE_CALL(cudaEventDestroy(stop));
+
+    #ifdef DUMP_ARRAYS
+    double *hostA = (double *)malloc(ARRAY_BYTES(n));
+    double *hostB = (double *)malloc(ARRAY_BYTES(n));
+    if (hostA == NULL || hostB == NULL) {
+        fprintf(stderr, "Host memory allocation failed\n");
+        return EXIT_FAILURE;
+    }
+    SAFE_CALL(cudaMemcpy(hostA, A, ARRAY_BYTES(n), cudaMemcpyDeviceToHost));
+    SAFE_CALL(cudaMemcpy(hostB, B, ARRAY_BYTES(n), cudaMemcpyDeviceToHost));
+    dumpArray("a.bin", hostA, ELEMENT_COUNT(n));
+    dumpArray("b.bin", hostB, ELEMENT_COUNT(n));
+    free(hostB);
+    free(hostA);
+    #endif
 
     SAFE_CALL(cudaFree(deviceEps));
     SAFE_CALL(cudaFree(blockMaxima));
