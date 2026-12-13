@@ -2,7 +2,8 @@ NVCC ?= nvcc
 CC ?= cc
 ARCH ?= sm_60
 L ?= 384
-CPPFLAGS += -DL=$(L)
+ITERS ?= 100
+CPPFLAGS += -DL=$(L) -DITMAX=$(ITERS)
 NVCCFLAGS ?= -O2 -std=c++11 -arch=$(ARCH)
 CFLAGS ?= -O2 -std=c99
 OMPFLAGS ?= -fopenmp

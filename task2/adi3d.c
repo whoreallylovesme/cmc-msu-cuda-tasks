@@ -19,6 +19,9 @@
 #ifndef nz
 #define nz 384
 #endif
+#ifndef ITMAX
+#define ITMAX 100
+#endif
 
 void init(double (*a)[ny][nz]);
 
@@ -29,7 +32,7 @@ int main(int argc, char *argv[])
     int it, itmax, i, j, k;
     double startt, endt;
     maxeps = 0.01;
-    itmax = 100;
+    itmax = ITMAX;
     a = (double (*)[ny][nz])malloc(nx * ny * nz * sizeof(double));
     init(a);
 

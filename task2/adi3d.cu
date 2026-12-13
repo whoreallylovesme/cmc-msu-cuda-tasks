@@ -7,7 +7,9 @@
 #endif
 
 #define MAXEPS 0.01
+#ifndef ITMAX
 #define ITMAX 100
+#endif
 #ifndef nx
 #define nx 384
 #endif
@@ -17,11 +19,19 @@
 #ifndef nz
 #define nz 384
 #endif
+#define BLOCK_THREADS 1024
+#ifndef Z_THREADS
+#define Z_THREADS 32
+#endif
+#ifndef Z_LOAD_WIDTH
+#define Z_LOAD_WIDTH 32
+#endif
+#define Z_TILE (Z_LOAD_WIDTH - 1)
+#define Z_STRIDE (Z_LOAD_WIDTH + 1)
 #define INDEX(i, j, k) (((size_t)(i) * ny + (j)) * nz + (k))
 #define ELEMENT_COUNT ((size_t)nx * ny * nz)
 #define ARRAY_BYTES (ELEMENT_COUNT * sizeof(double))
-#define REDUCTION_THREADS 256
-#define SCAN_CHUNK 1024
+#define GRID_SIZE(lines, threads) (((lines) + (threads) - 1) / (threads))
 
 __global__ void initialize(double *A) {
     int i = blockIdx.z * blockDim.z + threadIdx.z;
@@ -42,123 +52,105 @@ __global__ void initialize(double *A) {
     }
 }
 
-__global__ void scanX(double *A, int start) {
-    int k = blockIdx.x % (nz - 2) + 1;
-    int j = blockIdx.x / (nz - 2) + 1;
-    unsigned int tid = threadIdx.x;
-    int length = nx - 2 - start;
-    if (length > SCAN_CHUNK) {
-        length = SCAN_CHUNK;
+__global__ void passX(double *A) {
+    int line = blockIdx.x * blockDim.x + threadIdx.x;
+    int k = line % (nz - 2) + 1;
+    int j = line / (nz - 2) + 1;
+    if (j >= ny - 1) {
+        return;
     }
 
-    extern __shared__ double data[];
-    double *coefficient = data;
-    double *constant = data + blockDim.x;
-    double boundary = A[INDEX(start, j, k)];
-    double next = tid < length ? A[INDEX(start + tid + 2, j, k)] : 0.0;
-    coefficient[tid] = tid < length ? 0.5 : 1.0;
-    constant[tid] = tid < length ? next / 2 : 0.0;
-
-    for (unsigned int distance = 1; distance < blockDim.x; distance <<= 1) {
-        __syncthreads();
-        double previousCoefficient = tid >= distance ? coefficient[tid - distance] : 1.0;
-        double previousConstant = tid >= distance ? constant[tid - distance] : 0.0;
-        __syncthreads();
-        if (tid >= distance) {
-            double currentCoefficient = coefficient[tid];
-            double currentConstant = constant[tid];
-            coefficient[tid] = currentCoefficient * previousCoefficient;
-            constant[tid] = currentCoefficient * previousConstant + currentConstant;
-        }
-    }
-
-    if (tid < length) {
-        A[INDEX(start + tid + 1, j, k)] = coefficient[tid] * boundary + constant[tid];
+    double previous = A[INDEX(0, j, k)];
+    #pragma unroll 8
+    for (int i = 1; i < nx - 1; ++i) {
+        double next = A[INDEX(i + 1, j, k)];
+        double value = (previous + next) / 2;
+        A[INDEX(i, j, k)] = value;
+        previous = value;
     }
 }
 
-__global__ void scanY(double *A, int start) {
-    int k = blockIdx.x % (nz - 2) + 1;
-    int i = blockIdx.x / (nz - 2) + 1;
-    unsigned int tid = threadIdx.x;
-    int length = ny - 2 - start;
-    if (length > SCAN_CHUNK) {
-        length = SCAN_CHUNK;
+__global__ void passY(double *A) {
+    int line = blockIdx.x * blockDim.x + threadIdx.x;
+    int k = line % (nz - 2) + 1;
+    int i = line / (nz - 2) + 1;
+    if (i >= nx - 1) {
+        return;
     }
 
-    extern __shared__ double data[];
-    double *coefficient = data;
-    double *constant = data + blockDim.x;
-    double boundary = A[INDEX(i, start, k)];
-    double next = tid < length ? A[INDEX(i, start + tid + 2, k)] : 0.0;
-    coefficient[tid] = tid < length ? 0.5 : 1.0;
-    constant[tid] = tid < length ? next / 2 : 0.0;
-
-    for (unsigned int distance = 1; distance < blockDim.x; distance <<= 1) {
-        __syncthreads();
-        double previousCoefficient = tid >= distance ? coefficient[tid - distance] : 1.0;
-        double previousConstant = tid >= distance ? constant[tid - distance] : 0.0;
-        __syncthreads();
-        if (tid >= distance) {
-            double currentCoefficient = coefficient[tid];
-            double currentConstant = constant[tid];
-            coefficient[tid] = currentCoefficient * previousCoefficient;
-            constant[tid] = currentCoefficient * previousConstant + currentConstant;
-        }
-    }
-
-    if (tid < length) {
-        A[INDEX(i, start + tid + 1, k)] = coefficient[tid] * boundary + constant[tid];
+    double previous = A[INDEX(i, 0, k)];
+    #pragma unroll 8
+    for (int j = 1; j < ny - 1; ++j) {
+        double next = A[INDEX(i, j + 1, k)];
+        double value = (previous + next) / 2;
+        A[INDEX(i, j, k)] = value;
+        previous = value;
     }
 }
 
-__global__ void scanZ(double *A, int start, double *blockMaxima) {
-    int j = blockIdx.x % (ny - 2) + 1;
-    int i = blockIdx.x / (ny - 2) + 1;
-    unsigned int tid = threadIdx.x;
-    int length = nz - 2 - start;
-    if (length > SCAN_CHUNK) {
-        length = SCAN_CHUNK;
-    }
+__global__ void passZ(double *A, double *blockMaxima) {
+    extern __shared__ double tile[];
+    size_t *lineBases = (size_t *)(tile + Z_THREADS * Z_STRIDE);
+    int line = blockIdx.x * Z_THREADS + threadIdx.x;
+    int zLines = (nx - 2) * (ny - 2);
+    bool valid = line < zLines;
+    double previous = 0.0;
+    double maximum = 0.0;
 
-    extern __shared__ double data[];
-    double *coefficient = data;
-    double *constant = data + blockDim.x;
-    double boundary = A[INDEX(i, j, start)];
-    double next = tid < length ? A[INDEX(i, j, start + tid + 2)] : 0.0;
-    double oldValue = tid < length ? A[INDEX(i, j, start + tid + 1)] : 0.0;
-    coefficient[tid] = tid < length ? 0.5 : 1.0;
-    constant[tid] = tid < length ? next / 2 : 0.0;
-
-    for (unsigned int distance = 1; distance < blockDim.x; distance <<= 1) {
-        __syncthreads();
-        double previousCoefficient = tid >= distance ? coefficient[tid - distance] : 1.0;
-        double previousConstant = tid >= distance ? constant[tid - distance] : 0.0;
-        __syncthreads();
-        if (tid >= distance) {
-            double currentCoefficient = coefficient[tid];
-            double currentConstant = constant[tid];
-            coefficient[tid] = currentCoefficient * previousCoefficient;
-            constant[tid] = currentCoefficient * previousConstant + currentConstant;
-        }
-    }
-
-    double change = 0.0;
-    if (tid < length) {
-        double value = coefficient[tid] * boundary + constant[tid];
-        change = fabs(oldValue - value);
-        A[INDEX(i, j, start + tid + 1)] = value;
+    if (valid) {
+        int j = line % (ny - 2) + 1;
+        int i = line / (ny - 2) + 1;
+        size_t base = INDEX(i, j, 0);
+        lineBases[threadIdx.x] = base;
+        previous = A[base];
     }
     __syncthreads();
-    reduceBlockMax(change, tid, blockDim.x, &blockMaxima[blockIdx.x]);
-}
 
-int threadCount(int length) {
-    int threads = 32;
-    while (threads < length) {
-        threads <<= 1;
+    for (int k0 = 1; k0 < nz - 1; k0 += Z_TILE) {
+        int length = Z_TILE < nz - 1 - k0 ? Z_TILE : nz - 1 - k0;
+        int loadWidth = length + 1;
+        for (int index = threadIdx.x; index < Z_THREADS * Z_LOAD_WIDTH;
+             index += Z_THREADS) {
+            int localLine = index / Z_LOAD_WIDTH;
+            int offset = index - localLine * Z_LOAD_WIDTH;
+            if (offset < loadWidth &&
+                blockIdx.x * Z_THREADS + localLine < zLines) {
+                tile[localLine * Z_STRIDE + offset] =
+                    __ldg(&A[lineBases[localLine] + k0 + offset]);
+            }
+        }
+        __syncthreads();
+
+        if (valid) {
+            double *lineTile = tile + threadIdx.x * Z_STRIDE;
+            double oldValue = lineTile[0];
+            #pragma unroll 8
+            for (int offset = 0; offset < length; ++offset) {
+                double next = lineTile[offset + 1];
+                double value = (previous + next) / 2;
+                maximum = MAX(maximum, fabs(oldValue - value));
+                lineTile[offset] = value;
+                previous = value;
+                oldValue = next;
+            }
+        }
+        __syncthreads();
+
+        for (int index = threadIdx.x; index < Z_THREADS * Z_TILE;
+             index += Z_THREADS) {
+            int localLine = index / Z_TILE;
+            int offset = index - localLine * Z_TILE;
+            if (offset < length &&
+                blockIdx.x * Z_THREADS + localLine < zLines) {
+                A[lineBases[localLine] + k0 + offset] =
+                    tile[localLine * Z_STRIDE + offset];
+            }
+        }
+        __syncthreads();
     }
-    return threads;
+
+    reduceBlockMax(maximum, threadIdx.x, Z_THREADS,
+                   &blockMaxima[blockIdx.x]);
 }
 
 int main() {
@@ -170,6 +162,9 @@ int main() {
            (size_t)properties.totalGlobalMem,
            properties.totalGlobalMem / (1024.0 * 1024.0));
     printf("SIZE=%dx%dx%d\n", nx, ny, nz);
+    printf("Z_CONFIG=threads=%d,load_width=%d,shared=%zu bytes\n",
+           Z_THREADS, Z_LOAD_WIDTH,
+           (size_t)Z_THREADS * (Z_STRIDE + 1) * sizeof(double));
 
     double *A;
     double *blockMaxima;
@@ -177,9 +172,11 @@ int main() {
     int xLines = (ny - 2) * (nz - 2);
     int yLines = (nx - 2) * (nz - 2);
     int zLines = (nx - 2) * (ny - 2);
+    unsigned int zBlocks = GRID_SIZE(zLines, Z_THREADS);
+    size_t zSharedBytes = (size_t)Z_THREADS * (Z_STRIDE + 1) * sizeof(double);
     SAFE_CALL(cudaMalloc((void **)&A, ARRAY_BYTES));
     SAFE_CALL(cudaMalloc((void **)&blockMaxima,
-                         (size_t)zLines * sizeof(double)));
+                         (size_t)zBlocks * sizeof(double)));
     SAFE_CALL(cudaMalloc((void **)&deviceEps, sizeof(double)));
 
     dim3 initBlock(8, 8, 4);
@@ -197,32 +194,13 @@ int main() {
 
     int completed = 0;
     for (int it = 1; it <= ITMAX; ++it) {
-        for (int start = 0; start < nx - 2; start += SCAN_CHUNK) {
-            int length = nx - 2 - start;
-            if (length > SCAN_CHUNK) length = SCAN_CHUNK;
-            int threads = threadCount(length);
-            size_t sharedBytes = 2 * threads * sizeof(double);
-            scanX<<<xLines, threads, sharedBytes>>>(A, start);
-            SAFE_CALL(cudaGetLastError());
-        }
-        for (int start = 0; start < ny - 2; start += SCAN_CHUNK) {
-            int length = ny - 2 - start;
-            if (length > SCAN_CHUNK) length = SCAN_CHUNK;
-            int threads = threadCount(length);
-            size_t sharedBytes = 2 * threads * sizeof(double);
-            scanY<<<yLines, threads, sharedBytes>>>(A, start);
-            SAFE_CALL(cudaGetLastError());
-        }
-        for (int start = 0; start < nz - 2; start += SCAN_CHUNK) {
-            int length = nz - 2 - start;
-            if (length > SCAN_CHUNK) length = SCAN_CHUNK;
-            int threads = threadCount(length);
-            size_t sharedBytes = 2 * threads * sizeof(double);
-            scanZ<<<zLines, threads, sharedBytes>>>(A, start, blockMaxima);
-            SAFE_CALL(cudaGetLastError());
-        }
-        reduceEps<<<1, REDUCTION_THREADS,
-                    REDUCTION_THREADS * sizeof(double)>>>(blockMaxima, zLines, deviceEps);
+        passX<<<GRID_SIZE(xLines, BLOCK_THREADS), BLOCK_THREADS>>>(A);
+        SAFE_CALL(cudaGetLastError());
+        passY<<<GRID_SIZE(yLines, BLOCK_THREADS), BLOCK_THREADS>>>(A);
+        SAFE_CALL(cudaGetLastError());
+        passZ<<<zBlocks, Z_THREADS, zSharedBytes>>>(A, blockMaxima);
+        SAFE_CALL(cudaGetLastError());
+        reduceEps<<<1, BLOCK_THREADS, BLOCK_THREADS * sizeof(double)>>>(blockMaxima, zBlocks, deviceEps);
         SAFE_CALL(cudaGetLastError());
 
         double eps;

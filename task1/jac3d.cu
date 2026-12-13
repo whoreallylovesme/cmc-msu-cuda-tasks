@@ -1,7 +1,9 @@
 #include <math.h>
 
 #define MAXEPS 0.5f
+#ifndef ITMAX
 #define ITMAX 100
+#endif
 #ifndef L
 #define L 384
 #endif

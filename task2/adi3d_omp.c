@@ -8,7 +8,9 @@
 #endif
 
 #define MAXEPS 0.01
+#ifndef ITMAX
 #define ITMAX 100
+#endif
 #ifndef nx
 #define nx 384
 #endif

@@ -12,7 +12,9 @@
 #ifndef L
 #define L 384
 #endif
+#ifndef ITMAX
 #define ITMAX 100
+#endif
 
 int i, j, k, it;
 double eps;
